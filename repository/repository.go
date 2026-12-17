@@ -649,7 +649,10 @@ func (r *Repository) init(ctx context.Context) error {
 // getRemoteDefaultBranch will run ls-remote to get HEAD of the remote
 // and parse output to get default branch name
 func (r *Repository) getRemoteDefaultBranch(ctx context.Context) (string, error) {
-	envs := r.authEnv(ctx)
+	envs, err := r.authEnv(ctx)
+	if err != nil {
+		return "", fmt.Errorf("unable to prepare auth env err:%w", err)
+	}
 
 	// git ls-remote --symref origin HEAD
 	out, err := r.git(ctx, envs, "", "ls-remote", "--symref", "origin", "HEAD")
@@ -738,7 +741,10 @@ func (r *Repository) fetch(ctx context.Context) ([]string, error) {
 	// do not use -v output it will print all refs
 	args := []string{"fetch", "origin", "--prune", "--no-progress", "--porcelain", "--no-auto-gc"}
 
-	envs := r.authEnv(ctx)
+	envs, err := r.authEnv(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("unable to prepare auth env err:%w", err)
+	}
 
 	// git fetch origin --prune --no-progress --no-auto-gc
 	out, err := r.git(ctx, envs, "", args...)

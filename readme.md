@@ -127,7 +127,8 @@ git-mirror selects authentication method based on `remote` url protocol.
   1. only SSH keys will be used
 
 - for `https` _(https://host.com/org/repo.git)_ remote
-  1. username and password will be used if set
-  2. if only password is set it will be used. (token based auth)
-  3. if Github App details are set access token will be fetched and used for repository
-  4. if none of the above is set then it will try fetching repo without auth (public repository)
+  1. if `GITSYNC_PASSWORD_FILE` is set the token is read from that file and used with the `x-access-token` username. The file is read on each mirror sync so rotated tokens are picked up without restarting git-mirror
+  2. username and password will be used if set
+  3. if only password is set it will be used. (token based auth)
+  4. if Github App details are set access token will be fetched and used for repository
+  5. if none of the above is set then it will try fetching repo without auth (public repository)

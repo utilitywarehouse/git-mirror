@@ -12,6 +12,8 @@ import (
 	"github.com/utilitywarehouse/git-mirror/giturl"
 )
 
+const gitSyncPasswordFileEnv = "GITSYNC_PASSWORD_FILE"
+
 const loadCredsScript = `#!/bin/sh
 
 case "$1" in
@@ -20,21 +22,43 @@ case "$1" in
 esac
 `
 
-func (r *Repository) authEnv(ctx context.Context) []string {
+func readTokenFile(path string) (string, error) {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("unable to read token file %q: %w", path, err)
+	}
+	token := strings.TrimSpace(string(contents))
+	if token == "" {
+		return "", fmt.Errorf("token file %q is empty", path)
+	}
+	return token, nil
+}
+
+func (r *Repository) authEnv(ctx context.Context) ([]string, error) {
 	var envs []string
 
 	if giturl.IsSCPURL(r.remote) || giturl.IsSSHURL(r.remote) {
 		envs = append(envs, r.gitSSHCommand())
-		return envs
+		return envs, nil
 	}
 
 	// if url not ssh or https nothing to set
 	if !giturl.IsHTTPSURL(r.remote) {
-		return nil
+		return nil, nil
 	}
 
 	var username, password string
+	tokenFile := os.Getenv(gitSyncPasswordFileEnv)
 	switch {
+	// if a token file is provided by the environment use that
+	case tokenFile != "":
+		token, err := readTokenFile(tokenFile)
+		if err != nil {
+			return nil, err
+		}
+		username = "x-access-token"
+		password = token
+
 	// if username & password is set use that
 	case r.auth.Username != "" && r.auth.Password != "":
 		username = r.auth.Username
@@ -50,27 +74,25 @@ func (r *Repository) authEnv(ctx context.Context) []string {
 		// github matches repo name without `.git` for permission for token req
 		token, err := r.getGithubAppToken(ctx, strings.TrimSuffix(r.gitURL.Repo, ".git"))
 		if err != nil {
-			r.log.Error("unable to get github app token", "err", err)
-			return nil
+			return nil, fmt.Errorf("unable to get github app token: %w", err)
 		}
 		username = "x-oauth-basic" // username is required
 		password = token
 
 	default:
-		return nil
+		return nil, nil
 	}
 
 	loadCredsScript, err := r.ensureCredsLoader()
 	if err != nil {
-		r.log.Error("unable to write load creds script file", "err", err)
-		return nil
+		return nil, fmt.Errorf("unable to write load creds script file: %w", err)
 	}
 
 	envs = append(envs, fmt.Sprintf(`GIT_ASKPASS=%s`, loadCredsScript))
 	envs = append(envs, fmt.Sprintf(`REPO_USERNAME=%s`, username))
 	envs = append(envs, fmt.Sprintf(`REPO_PASSWORD=%s`, password))
 
-	return envs
+	return envs, nil
 }
 
 func (r *Repository) ensureCredsLoader() (string, error) {
