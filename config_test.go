@@ -11,6 +11,152 @@ import (
 	"github.com/utilitywarehouse/git-mirror/repository"
 )
 
+func TestApplyGitDefaultsPasswordFile(t *testing.T) {
+	tests := []struct {
+		name             string
+		config           *repopool.Config
+		passwordFile     string
+		wantDefaultsAuth repository.Auth
+		wantRepoAuths    []repository.Auth
+	}{
+		{
+			name: "sets default password file and preserves inheritance",
+			config: &repopool.Config{
+				Defaults: repopool.DefaultConfig{
+					Root: "/tmp/git-mirror",
+					Auth: repository.Auth{
+						SSHKeyPath:              "/ssh/key",
+						SSHKnownHostsPath:       "/known_hosts",
+						GithubAppID:             "123",
+						GithubAppInstallationID: "456",
+						GithubAppPrivateKeyPath: "/key.pem",
+					},
+				},
+				Repositories: []repository.Config{
+					{Remote: "https://github.com/org/empty-auth.git"},
+					{
+						Remote: "https://github.com/org/explicit-password.git",
+						Auth:   repository.Auth{Username: "bob", Password: "secret"},
+					},
+					{
+						Remote: "https://github.com/org/explicit-token.git",
+						Auth:   repository.Auth{PasswordFile: "/explicit/token"},
+					},
+				},
+			},
+			passwordFile: "/var/run/secrets/github/token",
+			wantDefaultsAuth: repository.Auth{
+				SSHKeyPath:              "/ssh/key",
+				SSHKnownHostsPath:       "/known_hosts",
+				GithubAppID:             "123",
+				GithubAppInstallationID: "456",
+				GithubAppPrivateKeyPath: "/key.pem",
+				PasswordFile:            "/var/run/secrets/github/token",
+			},
+			wantRepoAuths: []repository.Auth{
+				{
+					SSHKeyPath:              "/ssh/key",
+					SSHKnownHostsPath:       "/known_hosts",
+					GithubAppID:             "123",
+					GithubAppInstallationID: "456",
+					GithubAppPrivateKeyPath: "/key.pem",
+					PasswordFile:            "/var/run/secrets/github/token",
+				},
+				{
+					Username: "bob",
+					Password: "secret",
+				},
+				{PasswordFile: "/explicit/token"},
+			},
+		},
+		{
+			name: "preserves configured default password file",
+			config: &repopool.Config{
+				Defaults: repopool.DefaultConfig{
+					Root: "/tmp/git-mirror",
+					Auth: repository.Auth{
+						PasswordFile:      "/configured/token",
+						SSHKeyPath:        "/ssh/key",
+						SSHKnownHostsPath: "/known_hosts",
+					},
+				},
+				Repositories: []repository.Config{
+					{Remote: "https://github.com/org/empty-auth.git"},
+					{
+						Remote: "https://github.com/org/explicit-password.git",
+						Auth:   repository.Auth{Username: "bob", Password: "secret"},
+					},
+				},
+			},
+			passwordFile: "/var/run/secrets/github/token",
+			wantDefaultsAuth: repository.Auth{
+				PasswordFile:      "/configured/token",
+				SSHKeyPath:        "/ssh/key",
+				SSHKnownHostsPath: "/known_hosts",
+			},
+			wantRepoAuths: []repository.Auth{
+				{
+					PasswordFile:      "/configured/token",
+					SSHKeyPath:        "/ssh/key",
+					SSHKnownHostsPath: "/known_hosts",
+				},
+				{
+					Username: "bob",
+					Password: "secret",
+				},
+			},
+		},
+		{
+			name: "does not modify auth without password file",
+			config: &repopool.Config{
+				Defaults: repopool.DefaultConfig{
+					Root: "/tmp/git-mirror",
+					Auth: repository.Auth{
+						SSHKeyPath:        "/ssh/key",
+						SSHKnownHostsPath: "/known_hosts",
+					},
+				},
+				Repositories: []repository.Config{
+					{Remote: "git@github.com:org/empty-auth.git"},
+					{
+						Remote: "https://github.com/org/explicit-password.git",
+						Auth:   repository.Auth{Username: "bob", Password: "secret"},
+					},
+				},
+			},
+			wantDefaultsAuth: repository.Auth{
+				SSHKeyPath:        "/ssh/key",
+				SSHKnownHostsPath: "/known_hosts",
+			},
+			wantRepoAuths: []repository.Auth{
+				{
+					SSHKeyPath:        "/ssh/key",
+					SSHKnownHostsPath: "/known_hosts",
+				},
+				{Username: "bob", Password: "secret"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			applyGitDefaults(tt.config, tt.passwordFile)
+			if err := tt.config.ValidateAndApplyDefaults(); err != nil {
+				t.Fatalf("ValidateAndApplyDefaults() error = %v", err)
+			}
+
+			if diff := cmp.Diff(tt.wantDefaultsAuth, tt.config.Defaults.Auth); diff != "" {
+				t.Errorf("Defaults.Auth mismatch (-want +got):\n%s", diff)
+			}
+			for i, want := range tt.wantRepoAuths {
+				if diff := cmp.Diff(want, tt.config.Repositories[i].Auth); diff != "" {
+					t.Errorf("Repositories[%d].Auth mismatch (-want +got):\n%s", i, diff)
+				}
+			}
+		})
+	}
+}
+
 func Test_diffRepositories(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -73,7 +219,7 @@ func Test_diffRepositories(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			applyGitDefaults(tt.initialConfig)
+			applyGitDefaults(tt.initialConfig, "")
 			repoPool, err := repopool.New(t.Context(), *tt.initialConfig, nil, "", nil)
 			if err != nil {
 				t.Fatalf("could not create git mirror pool err:%v", err)
