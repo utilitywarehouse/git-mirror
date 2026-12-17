@@ -73,6 +73,9 @@ type Auth struct {
 	// password or personal access token to use for authentication
 	Password string `yaml:"password"`
 
+	// path to file containing password or personal access token for authentication
+	PasswordFile string `yaml:"password_file"`
+
 	// SSH Details
 	// path to the ssh key used to fetch remote
 	SSHKeyPath string `yaml:"ssh_key_path"`

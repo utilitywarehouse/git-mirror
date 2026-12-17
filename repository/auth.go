@@ -12,8 +12,6 @@ import (
 	"github.com/utilitywarehouse/git-mirror/giturl"
 )
 
-const gitSyncPasswordFileEnv = "GITSYNC_PASSWORD_FILE"
-
 const loadCredsScript = `#!/bin/sh
 
 case "$1" in
@@ -34,27 +32,27 @@ func readTokenFile(path string) (string, error) {
 	return token, nil
 }
 
-func (r *Repository) authEnv(ctx context.Context) ([]string, error) {
+func (r *Repository) authEnv(ctx context.Context) []string {
 	var envs []string
 
 	if giturl.IsSCPURL(r.remote) || giturl.IsSSHURL(r.remote) {
 		envs = append(envs, r.gitSSHCommand())
-		return envs, nil
+		return envs
 	}
 
 	// if url not ssh or https nothing to set
 	if !giturl.IsHTTPSURL(r.remote) {
-		return nil, nil
+		return nil
 	}
 
 	var username, password string
-	tokenFile := os.Getenv(gitSyncPasswordFileEnv)
 	switch {
-	// if a token file is provided by the environment use that
-	case tokenFile != "":
-		token, err := readTokenFile(tokenFile)
+	// if a token file is configured use that
+	case r.auth.PasswordFile != "":
+		token, err := readTokenFile(r.auth.PasswordFile)
 		if err != nil {
-			return nil, err
+			r.log.Error("unable to read token file", "path", r.auth.PasswordFile, "err", err)
+			return nil
 		}
 		username = "x-access-token"
 		password = token
@@ -66,7 +64,7 @@ func (r *Repository) authEnv(ctx context.Context) ([]string, error) {
 
 	// if only password (token) is set use that
 	case r.auth.Password != "":
-		username = "x-oauth-basic" // username is required
+		username = "x-access-token" // username is required
 		password = r.auth.Password
 
 	// if github app config is set use that token
@@ -74,25 +72,27 @@ func (r *Repository) authEnv(ctx context.Context) ([]string, error) {
 		// github matches repo name without `.git` for permission for token req
 		token, err := r.getGithubAppToken(ctx, strings.TrimSuffix(r.gitURL.Repo, ".git"))
 		if err != nil {
-			return nil, fmt.Errorf("unable to get github app token: %w", err)
+			r.log.Error("unable to get github app token", "err", err)
+			return nil
 		}
-		username = "x-oauth-basic" // username is required
+		username = "x-access-token"
 		password = token
 
 	default:
-		return nil, nil
+		return nil
 	}
 
 	loadCredsScript, err := r.ensureCredsLoader()
 	if err != nil {
-		return nil, fmt.Errorf("unable to write load creds script file: %w", err)
+		r.log.Error("unable to write load creds script file", "err", err)
+		return nil
 	}
 
 	envs = append(envs, fmt.Sprintf(`GIT_ASKPASS=%s`, loadCredsScript))
 	envs = append(envs, fmt.Sprintf(`REPO_USERNAME=%s`, username))
 	envs = append(envs, fmt.Sprintf(`REPO_PASSWORD=%s`, password))
 
-	return envs, nil
+	return envs
 }
 
 func (r *Repository) ensureCredsLoader() (string, error) {

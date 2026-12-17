@@ -124,6 +124,8 @@ func main() {
 		os.Exit(1)
 	}
 
+	passwordFile := envString("GITSYNC_PASSWORD_FILE", "")
+	applyPasswordFile(conf, passwordFile)
 	applyGitDefaults(conf)
 
 	repoPool, err := repopool.New(ctx, *conf, logger.With("logger", "git-mirror"), gitExecutablePath, nil)
@@ -164,7 +166,7 @@ func main() {
 	}
 
 	// Start watching the config file
-	go WatchConfig(ctx, *flagConfig, *flagWatchConfig, 10*time.Second, onConfigChange)
+	go WatchConfig(ctx, *flagConfig, passwordFile, *flagWatchConfig, 10*time.Second, onConfigChange)
 
 	// setup webhook and metrics server
 	wh := &GithubWebhookHandler{

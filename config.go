@@ -44,12 +44,12 @@ var (
 )
 
 // WatchConfig polls the config file every interval and reloads if modified
-func WatchConfig(ctx context.Context, path string, watchConfig bool, interval time.Duration, onChange func(*repopool.Config) bool) {
+func WatchConfig(ctx context.Context, path, passwordFile string, watchConfig bool, interval time.Duration, onChange func(*repopool.Config) bool) {
 	var lastModTime time.Time
 	var success bool
 
 	for {
-		lastModTime, success = loadConfig(path, lastModTime, onChange)
+		lastModTime, success = loadConfig(path, passwordFile, lastModTime, onChange)
 		if success {
 			configSuccess.Set(1)
 			configSuccessTime.SetToCurrentTime()
@@ -70,7 +70,7 @@ func WatchConfig(ctx context.Context, path string, watchConfig bool, interval ti
 	}
 }
 
-func loadConfig(path string, lastModTime time.Time, onChange func(*repopool.Config) bool) (time.Time, bool) {
+func loadConfig(path, passwordFile string, lastModTime time.Time, onChange func(*repopool.Config) bool) (time.Time, bool) {
 	fileInfo, err := os.Stat(path)
 	if err != nil {
 		logger.Error("Error checking config file", "err", err)
@@ -90,6 +90,7 @@ func loadConfig(path string, lastModTime time.Time, onChange func(*repopool.Conf
 		// update modTime to re-evaluate after an update
 		return modTime, false
 	}
+	applyPasswordFile(newConfig, passwordFile)
 	return modTime, onChange(newConfig)
 }
 
@@ -156,6 +157,16 @@ func ensureConfig(repoPool *repopool.RepoPool, newConfig *repopool.Config) bool 
 	repoPool.StartLoop()
 
 	return success
+}
+
+func applyPasswordFile(mirrorConf *repopool.Config, passwordFile string) {
+	if passwordFile == "" {
+		return
+	}
+	mirrorConf.Defaults.Auth.PasswordFile = passwordFile
+	for i := range mirrorConf.Repositories {
+		mirrorConf.Repositories[i].Auth.PasswordFile = passwordFile
+	}
 }
 
 func applyGitDefaults(mirrorConf *repopool.Config) {
