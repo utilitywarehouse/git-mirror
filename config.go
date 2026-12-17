@@ -98,9 +98,6 @@ func loadConfig(path string, lastModTime time.Time, onChange func(*repopool.Conf
 func ensureConfig(repoPool *repopool.RepoPool, newConfig *repopool.Config) bool {
 	success := true
 
-	// add default values
-	applyGitDefaults(newConfig)
-
 	// validate and apply defaults to new config before compare
 	if err := newConfig.ValidateAndApplyDefaults(); err != nil {
 		logger.Error("failed to validate new config", "err", err)
@@ -158,7 +155,7 @@ func ensureConfig(repoPool *repopool.RepoPool, newConfig *repopool.Config) bool 
 	return success
 }
 
-func applyGitDefaults(mirrorConf *repopool.Config) {
+func applyGitDefaults(mirrorConf *repopool.Config, passwordFile string) {
 	if mirrorConf.Defaults.Root == "" {
 		mirrorConf.Defaults.Root = defaultRoot
 	}
@@ -181,6 +178,10 @@ func applyGitDefaults(mirrorConf *repopool.Config) {
 
 	if mirrorConf.Defaults.Auth.SSHKnownHostsPath == "" {
 		mirrorConf.Defaults.Auth.SSHKnownHostsPath = defaultSSHKnownHostsPath
+	}
+
+	if mirrorConf.Defaults.Auth.PasswordFile == "" {
+		mirrorConf.Defaults.Auth.PasswordFile = passwordFile
 	}
 }
 

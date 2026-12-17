@@ -124,7 +124,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	applyGitDefaults(conf)
+	passwordFile := envString("GITSYNC_PASSWORD_FILE", "")
+	applyGitDefaults(conf, passwordFile)
 
 	repoPool, err := repopool.New(ctx, *conf, logger.With("logger", "git-mirror"), gitExecutablePath, nil)
 	if err != nil {
@@ -160,6 +161,7 @@ func main() {
 	cleanupOrphanedRepos(conf, repoPool)
 
 	onConfigChange := func(config *repopool.Config) bool {
+		applyGitDefaults(config, passwordFile)
 		return ensureConfig(repoPool, config)
 	}
 

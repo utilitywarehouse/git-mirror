@@ -20,6 +20,18 @@ case "$1" in
 esac
 `
 
+func readTokenFile(path string) (string, error) {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("unable to read token file %q: %w", path, err)
+	}
+	token := strings.TrimSpace(string(contents))
+	if token == "" {
+		return "", fmt.Errorf("token file %q is empty", path)
+	}
+	return token, nil
+}
+
 func (r *Repository) authEnv(ctx context.Context) []string {
 	var envs []string
 
@@ -35,6 +47,16 @@ func (r *Repository) authEnv(ctx context.Context) []string {
 
 	var username, password string
 	switch {
+	// if a token file is configured use that
+	case r.auth.PasswordFile != "":
+		token, err := readTokenFile(r.auth.PasswordFile)
+		if err != nil {
+			r.log.Error("unable to read token file", "path", r.auth.PasswordFile, "err", err)
+			return nil
+		}
+		username = "x-access-token"
+		password = token
+
 	// if username & password is set use that
 	case r.auth.Username != "" && r.auth.Password != "":
 		username = r.auth.Username
@@ -42,7 +64,7 @@ func (r *Repository) authEnv(ctx context.Context) []string {
 
 	// if only password (token) is set use that
 	case r.auth.Password != "":
-		username = "x-oauth-basic" // username is required
+		username = "x-access-token" // username is required
 		password = r.auth.Password
 
 	// if github app config is set use that token
@@ -53,7 +75,7 @@ func (r *Repository) authEnv(ctx context.Context) []string {
 			r.log.Error("unable to get github app token", "err", err)
 			return nil
 		}
-		username = "x-oauth-basic" // username is required
+		username = "x-access-token"
 		password = token
 
 	default:
