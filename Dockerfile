@@ -1,5 +1,5 @@
 # Build the manager binary
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -32,7 +32,7 @@ FROM alpine:3.23
 ENV USER_ID=65532
 
 RUN adduser -S -H -u $USER_ID app-user \
-      && apk --no-cache add ca-certificates git openssh-client
+    && apk --no-cache add ca-certificates git openssh-client
 
 WORKDIR /
 
