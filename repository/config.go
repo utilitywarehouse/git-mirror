@@ -57,8 +57,10 @@ type WorktreeConfig struct {
 	// and it will be placed in link_root dir
 	Link string `yaml:"link"`
 
-	// Ref represents the git reference of the worktree branch, tags or hash
-	// are supported. default is HEAD
+	// Ref represents the git reference of the worktree: a branch or tag name,
+	// an explicit refs/heads/... or refs/tags/... ref, HEAD, or a full
+	// (40/64 char) commit hash. Abbreviated hashes, revision expressions and
+	// ambiguous short names are not supported. default is HEAD.
 	Ref string `yaml:"ref"`
 
 	// Pathspecs of the dirs to checkout if required

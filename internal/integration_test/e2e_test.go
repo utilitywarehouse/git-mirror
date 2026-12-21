@@ -456,6 +456,20 @@ func Test_Revision_Validation(t *testing.T) {
 			t.Errorf("expected commit list to reject option-like revision")
 		}
 	})
+
+	t.Run("object exists only accepts full commit hashes", func(t *testing.T) {
+		if err := env.repo.ObjectExists(txtCtx, branchSHA); err != nil {
+			t.Fatalf("full sha rejected: %v", err)
+		}
+		treeSHA := env.exec("git", "rev-parse", branchSHA+"^{tree}")
+		for _, obj := range []string{
+			"", "-", "--help", "main", "refs/heads/main", "main~1", branchSHA[:7], treeSHA,
+		} {
+			if err := env.repo.ObjectExists(txtCtx, obj); err == nil {
+				t.Errorf("object %q unexpectedly accepted", obj)
+			}
+		}
+	})
 }
 
 // Test_Commit_Log_Diff_Operations interleaves logs and diff assertions

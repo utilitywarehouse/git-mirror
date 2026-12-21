@@ -379,9 +379,9 @@ func ParseCommitWithChangedFilesList(output string) []CommitInfo {
 	return Commits
 }
 
-// ObjectExists returns error if given object is not valid or if it doesn't exists
+// ObjectExists returns error if the given full commit hash is not valid, is not a commit or if it doesn't exist
 func (r *Repository) ObjectExists(ctx context.Context, obj string) error {
-	if obj == "" || strings.HasPrefix(obj, "-") {
+	if !IsFullCommitHash(obj) {
 		return fmt.Errorf("invalid object %q", obj)
 	}
 
@@ -390,8 +390,7 @@ func (r *Repository) ObjectExists(ctx context.Context, obj string) error {
 	}
 	defer r.lock.RUnlock()
 
-	args := []string{"cat-file", `-e`, "--", obj}
-	_, err := r.git(ctx, nil, "", args...)
+	_, err := r.resolveCommitHash(ctx, obj)
 	return err
 }
 

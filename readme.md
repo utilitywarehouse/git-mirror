@@ -102,8 +102,11 @@ repositories:
       # and it will be placed in link_root dir
       - link: alerts
 
-        # ref represents the git reference of the worktree branch, tags or hash
-        # are supported. default is HEAD
+        # ref represents the git reference of the worktree: a branch or tag name,
+        # an explicit refs/heads/... or refs/tags/... ref, HEAD, or a full
+        # (40/64 char) commit hash. Abbreviated hashes, revision expressions
+        # (e.g. main~1) and ambiguous short names are not supported.
+        # default is HEAD
         ref: main
 
         # pathspecs is the pattern used to checkout paths in Git commands.
