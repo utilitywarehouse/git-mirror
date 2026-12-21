@@ -244,11 +244,16 @@ func (r *Repository) Hash(ctx context.Context, ref, path string) (string, error)
 }
 
 // Subject returns commit subject of given commit hash
-func (r *Repository) Subject(ctx context.Context, hash string) (string, error) {
+func (r *Repository) Subject(ctx context.Context, ref string) (string, error) {
 	if err := r.tryRLockWithContext(ctx); err != nil {
 		return "", err
 	}
 	defer r.lock.RUnlock()
+
+	hash, err := r.resolveRevision(ctx, ref)
+	if err != nil {
+		return "", err
+	}
 
 	args := []string{"show", `--no-patch`, `--format=%s`, hash}
 	msg, err := r.git(ctx, nil, "", args...)
@@ -265,7 +270,12 @@ func (r *Repository) ChangedFiles(ctx context.Context, hash string) ([]string, e
 	}
 	defer r.lock.RUnlock()
 
-	args := []string{"show", `--name-only`, `--pretty=format:`, hash}
+	resolvedHash, err := r.resolveRevision(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+
+	args := []string{"show", `--name-only`, `--pretty=format:`, resolvedHash}
 	msg, err := r.git(ctx, nil, "", args...)
 	if err != nil {
 		return nil, err
@@ -281,7 +291,22 @@ type CommitInfo struct {
 // MergeCommits lists commits from the mergeCommitHash but not from the first
 // parent of mergeCommitHash (mergeCommitHash^) in chronological order. (latest to oldest)
 func (r *Repository) MergeCommits(ctx context.Context, mergeCommitHash string) ([]CommitInfo, error) {
-	return r.ListCommitsWithChangedFiles(ctx, mergeCommitHash+"^", mergeCommitHash)
+	if err := r.tryRLockWithContext(ctx); err != nil {
+		return nil, err
+	}
+	defer r.lock.RUnlock()
+
+	mergeCommit, err := r.resolveRevision(ctx, mergeCommitHash)
+	if err != nil {
+		return nil, err
+	}
+
+	parent, err := r.git(ctx, nil, "", "rev-parse", "--verify", "--end-of-options", mergeCommit+"^1")
+	if err != nil {
+		return nil, fmt.Errorf("unable to resolve first parent of %s: %w", mergeCommitHash, err)
+	}
+
+	return r.listCommitsWithChangedFiles(ctx, parent, mergeCommit)
 }
 
 // BranchCommits lists commits from the tip of the branch but not from the HEAD
@@ -299,7 +324,20 @@ func (r *Repository) ListCommitsWithChangedFiles(ctx context.Context, ref1, ref2
 	}
 	defer r.lock.RUnlock()
 
-	args := []string{"log", `--name-only`, `--pretty=format:COMMIT:%H`, ref1 + ".." + ref2}
+	from, err := r.resolveRevision(ctx, ref1)
+	if err != nil {
+		return nil, err
+	}
+	to, err := r.resolveRevision(ctx, ref2)
+	if err != nil {
+		return nil, err
+	}
+
+	return r.listCommitsWithChangedFiles(ctx, from, to)
+}
+
+func (r *Repository) listCommitsWithChangedFiles(ctx context.Context, from, to string) ([]CommitInfo, error) {
+	args := []string{"log", `--name-only`, `--pretty=format:COMMIT:%H`, "--end-of-options", from + ".." + to}
 	msg, err := r.git(ctx, nil, "", args...)
 	if err != nil {
 		return nil, err
@@ -341,14 +379,18 @@ func ParseCommitWithChangedFilesList(output string) []CommitInfo {
 	return Commits
 }
 
-// ObjectExists returns error is given object is not valid or if it doesn't exists
+// ObjectExists returns error if given object is not valid or if it doesn't exists
 func (r *Repository) ObjectExists(ctx context.Context, obj string) error {
+	if obj == "" || strings.HasPrefix(obj, "-") {
+		return fmt.Errorf("invalid object %q", obj)
+	}
+
 	if err := r.tryRLockWithContext(ctx); err != nil {
 		return err
 	}
 	defer r.lock.RUnlock()
 
-	args := []string{"cat-file", `-e`, obj}
+	args := []string{"cat-file", `-e`, "--", obj}
 	_, err := r.git(ctx, nil, "", args...)
 	return err
 }
@@ -356,7 +398,6 @@ func (r *Repository) ObjectExists(ctx context.Context, obj string) error {
 // Clone creates a single-branch local clone of the mirrored repository to a new location on
 // disk. On success, it returns the hash of the new repository clone's HEAD.
 // if pathspec is provided only those paths will be checked out.
-// if ref is commit hash then pathspec will be ignored.
 // if rmGitDir is true `.git` folder will be deleted after the clone.
 // if dst not empty all its contents will be removed.
 func (r *Repository) Clone(ctx context.Context, dst, ref string, pathspecs []string, rmGitDir bool) (string, error) {
@@ -389,9 +430,14 @@ func (r *Repository) Clone(ctx context.Context, dst, ref string, pathspecs []str
 	}
 	defer r.lock.RUnlock()
 
+	revision, err := r.resolveRevision(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+
 	// create a thin clone of a repository that only contains the history of the given revision
-	// git clone --no-checkout --revision <ref> <repo_src> <dst>
-	args := []string{"clone", "--no-checkout", "--revision", ref, r.dir, dst}
+	// git clone --no-checkout --revision <hash> -- <repo_src> <dst>
+	args := []string{"clone", "--no-checkout", "--revision", revision, "--", r.dir, dst}
 	if _, err := r.git(ctx, nil, "", args...); err != nil {
 		return "", err
 	}
@@ -747,11 +793,16 @@ func (r *Repository) fetch(ctx context.Context) ([]string, error) {
 
 // hash returns the hash of the given revision and for the path if specified.
 func (r *Repository) hash(ctx context.Context, ref, path string) (string, error) {
-	args := []string{"log", "--pretty=format:%H", "-n", "1", ref}
+	revision, err := r.resolveRevision(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+
+	args := []string{"log", "--pretty=format:%H", "-n", "1", revision}
 	if path != "" {
 		args = append(args, "--", path)
 	}
-	// git log --pretty=format:%H -n 1 <ref> [-- <path>]
+	// git log --pretty=format:%H -n 1 <hash> [-- <path>]
 	return r.git(ctx, nil, "", args...)
 }
 
