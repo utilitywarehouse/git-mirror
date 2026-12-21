@@ -63,18 +63,21 @@ func (r *Repository) resolveFullRef(ctx context.Context, ref string) (string, er
 
 func (r *Repository) resolveShortRef(ctx context.Context, ref string) (string, error) {
 	branchRef := branchRefPrefix + ref
-	if _, err := r.git(ctx, nil, "", "check-ref-format", branchRef); err != nil {
-		return "", fmt.Errorf("invalid revision %q", ref)
+	tagRef := tagRefPrefix + ref
+
+	out, err := r.git(ctx, nil, "", "for-each-ref", "--format=%(refname)", branchRef, tagRef)
+	if err != nil {
+		return "", fmt.Errorf("invalid revision %q: %w", ref, err)
 	}
 
-	tagRef := tagRefPrefix + ref
-	branchExists, err := r.refExists(ctx, branchRef)
-	if err != nil {
-		return "", err
-	}
-	tagExists, err := r.refExists(ctx, tagRef)
-	if err != nil {
-		return "", err
+	var branchExists, tagExists bool
+	for _, line := range strings.Split(out, "\n") {
+		switch line {
+		case branchRef:
+			branchExists = true
+		case tagRef:
+			tagExists = true
+		}
 	}
 
 	switch {
@@ -87,16 +90,6 @@ func (r *Repository) resolveShortRef(ctx context.Context, ref string) (string, e
 	default:
 		return "", fmt.Errorf("revision %q not found", ref)
 	}
-}
-
-func (r *Repository) refExists(ctx context.Context, ref string) (bool, error) {
-	if _, err := r.git(ctx, nil, "", "show-ref", "--verify", "--quiet", ref); err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		return false, nil
-	}
-	return true, nil
 }
 
 func (r *Repository) revParseCommit(ctx context.Context, ref string) (string, error) {

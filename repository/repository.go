@@ -552,6 +552,10 @@ func (r *Repository) Mirror(ctx context.Context) error {
 	r.lock.Lock()
 	defer r.lock.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	defer updateMirrorLatency(r.gitURL.Repo, time.Now())
 
 	start := time.Now()
@@ -643,6 +647,11 @@ func (r *Repository) init(ctx context.Context) error {
 	default:
 		// Make sure the directory we found is actually usable.
 		if !r.sanityCheckRepo(ctx) {
+			// A false result can be caused by context cancellation/timeout;
+			// return that error instead of deleting a valid repo.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			r.log.Error("repo directory was empty or failed checks, re-creating...", "path", r.dir)
 			// Maybe a previous run crashed?  Git won't use this dir.
 			// since we add own folder to given root path we could just delete whole dir
@@ -713,6 +722,8 @@ func (r *Repository) getRemoteDefaultBranch(ctx context.Context) (string, error)
 }
 
 // sanityCheckRepo tries to make sure that the repo dir is a valid git repository.
+// It returns false both for invalid repos and for failed git commands, so callers
+// must check ctx before treating false as a reason to recreate the repo.
 func (r *Repository) sanityCheckRepo(ctx context.Context) bool {
 	// If it is empty, we are done.
 	if empty, err := dirIsEmpty(r.dir); err != nil {
@@ -792,16 +803,16 @@ func (r *Repository) fetch(ctx context.Context) ([]string, error) {
 
 // hash returns the hash of the given revision and for the path if specified.
 func (r *Repository) hash(ctx context.Context, ref, path string) (string, error) {
-	revision, err := r.resolveRevision(ctx, ref)
+	hash, err := r.resolveRevision(ctx, ref)
 	if err != nil {
 		return "", err
 	}
-
-	args := []string{"log", "--pretty=format:%H", "-n", "1", revision}
-	if path != "" {
-		args = append(args, "--", path)
+	if path == "" {
+		return hash, nil
 	}
-	// git log --pretty=format:%H -n 1 <hash> [-- <path>]
+
+	args := []string{"log", "--pretty=format:%H", "-n", "1", hash, "--", path}
+	// git log --pretty=format:%H -n 1 <hash> -- <path>
 	return r.git(ctx, nil, "", args...)
 }
 
