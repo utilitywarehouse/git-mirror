@@ -379,18 +379,16 @@ func ParseCommitWithChangedFilesList(output string) []CommitInfo {
 	return Commits
 }
 
-// ObjectExists returns error if the given full commit hash is not valid, is not a commit or if it doesn't exist
-func (r *Repository) ObjectExists(ctx context.Context, obj string) error {
-	if !IsFullCommitHash(obj) {
-		return fmt.Errorf("invalid object %q", obj)
-	}
-
+// ObjectExists returns an error if the given revision does not resolve to an
+// existing commit. It accepts full commit hashes, HEAD, explicit refs/heads and
+// refs/tags refs, and unambiguous short branch or tag names.
+func (r *Repository) ObjectExists(ctx context.Context, ref string) error {
 	if err := r.tryRLockWithContext(ctx); err != nil {
 		return err
 	}
 	defer r.lock.RUnlock()
 
-	_, err := r.resolveCommitHash(ctx, obj)
+	_, err := r.resolveRevision(ctx, ref)
 	return err
 }
 

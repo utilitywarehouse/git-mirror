@@ -457,16 +457,22 @@ func Test_Revision_Validation(t *testing.T) {
 		}
 	})
 
-	t.Run("object exists only accepts full commit hashes", func(t *testing.T) {
-		if err := env.repo.ObjectExists(txtCtx, branchSHA); err != nil {
-			t.Fatalf("full sha rejected: %v", err)
-		}
-		treeSHA := env.exec("git", "rev-parse", branchSHA+"^{tree}")
-		for _, obj := range []string{
-			"", "-", "--help", "main", "refs/heads/main", "main~1", branchSHA[:7], treeSHA,
+	t.Run("object exists resolves commit revisions", func(t *testing.T) {
+		for _, ref := range []string{
+			branchSHA, "HEAD", testMainBranch, "pull/7/head", "refs/heads/pull/7/head", "refs/tags/shared",
 		} {
-			if err := env.repo.ObjectExists(txtCtx, obj); err == nil {
-				t.Errorf("object %q unexpectedly accepted", obj)
+			if err := env.repo.ObjectExists(txtCtx, ref); err != nil {
+				t.Errorf("revision %q rejected: %v", ref, err)
+			}
+		}
+
+		treeSHA := env.exec("git", "rev-parse", branchSHA+"^{tree}")
+		for _, ref := range []string{
+			"", "-", "--help", "not-a-branch", "pull/8/head", "refs/pull/8/head", "shared",
+			testMainBranch + "~1", branchSHA[:7], strings.Repeat("a", 40), treeSHA,
+		} {
+			if err := env.repo.ObjectExists(txtCtx, ref); err == nil {
+				t.Errorf("revision %q unexpectedly accepted", ref)
 			}
 		}
 	})
