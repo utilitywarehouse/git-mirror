@@ -110,8 +110,9 @@ func RunCommand(ctx context.Context, log *slog.Logger, envs []string, cwd string
 
 	stdout := strings.TrimSpace(outbuf.String())
 	stderr := strings.TrimSpace(errbuf.String())
-	if ctx.Err() == context.DeadlineExceeded {
-		err = ctx.Err()
+	// Surface context cancellation/timeout instead of the process signal error.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		err = ctxErr
 	}
 	if err != nil {
 		return "", fmt.Errorf("Run(%s): err:%w { stdout: %q, stderr: %q }", cmdStr, err, stdout, stderr)

@@ -306,6 +306,13 @@ func Test_Clone_Operations(t *testing.T) {
 			{"HEAD pathspec", "HEAD", []string{"dir1"}, false, mergeCommit3, map[string]string{filepath.Join("dir1", "file"): env.name + "-dir1-main-5"}, []string{"file", "dir2"}},
 			{"tag", tag, nil, false, fileOtherSHA3, map[string]string{"file": env.name + "-other-3", filepath.Join("dir2", "file"): env.name + "-dir2-other-3"}, nil},
 			{"tag pathspec", tag, []string{"dir2"}, false, fileOtherSHA3, map[string]string{filepath.Join("dir2", "file"): env.name + "-dir2-other-3"}, []string{"file", "dir1"}},
+			{"sha", dir2SHA3, nil, false, dir2SHA3, map[string]string{
+				"file":                            env.name + "-main-2",
+				"root.txt":                        "text",
+				filepath.Join("docs", "api.yaml"): "yaml-docs",
+				filepath.Join("dir1", "file"):     env.name + "-dir1-main-3",
+				filepath.Join("dir2", "file"):     env.name + "-dir2-other-3",
+			}, []string{"file2"}},
 			{"sha pathspec", dir2SHA3, []string{"dir2"}, false, dir2SHA3, map[string]string{filepath.Join("dir2", "file"): env.name + "-dir2-other-3"}, []string{"file", "dir1"}},
 			{"rmGitDir", testMainBranch, nil, true, mergeCommit3, map[string]string{"file2": env.name + "-main-5"}, []string{".git"}},
 			{"glob yaml", testMainBranch, []string{"**/*.yaml"}, false, mergeCommit3, map[string]string{filepath.Join("docs", "api.yaml"): "yaml-docs"}, []string{"file2", "root.txt", filepath.Join("dir1", "file")}},
@@ -336,6 +343,131 @@ func Test_Clone_Operations(t *testing.T) {
 
 		if _, err := env.repo.Clone(txtCtx, tempClone, otherBranch, nil, true); err == nil {
 			t.Errorf("expected clone to fail on deleted branch")
+		}
+	})
+}
+
+func Test_Revision_Validation(t *testing.T) {
+	env := setupEnv(t)
+	defer env.cleanup()
+	env.t = t
+
+	env.initUpstream("file", "main")
+	env.checkout("pull/7/head", true)
+	branchSHA := env.commit("file", "branch-pull-7-head")
+	env.checkout(testMainBranch, false)
+	pullSHA := env.commit("file", "pull-ref")
+	env.exec("git", "update-ref", "refs/pull/7/head", pullSHA)
+	env.exec("git", "update-ref", "refs/pull/8/head", pullSHA)
+
+	env.checkout("shared", true)
+	env.commit("file", "shared-branch")
+	env.checkout(testMainBranch, false)
+	env.exec("git", "tag", "shared", pullSHA)
+
+	env.createAndMirror("", "")
+
+	tempClone := mustTmpDir(t)
+	defer os.RemoveAll(tempClone)
+
+	t.Run("full sha works for hash log and clone", func(t *testing.T) {
+		hash, err := env.repo.Hash(txtCtx, branchSHA, "")
+		if err != nil {
+			t.Fatalf("hash by full sha failed: %v", err)
+		}
+		if hash != branchSHA {
+			t.Errorf("hash by full sha: want %s got %s", branchSHA, hash)
+		}
+
+		commits, err := env.repo.BranchCommits(txtCtx, branchSHA)
+		if err != nil {
+			t.Fatalf("commits by full sha failed: %v", err)
+		}
+		if len(commits) != 1 || commits[0].Hash != branchSHA {
+			t.Errorf("commits by full sha: want [%s] got %+v", branchSHA, commits)
+		}
+
+		cloneSHA, err := env.repo.Clone(txtCtx, tempClone, branchSHA, nil, true)
+		if err != nil {
+			t.Fatalf("clone by full sha failed: %v", err)
+		}
+		if cloneSHA != branchSHA {
+			t.Errorf("clone by full sha: want %s got %s", branchSHA, cloneSHA)
+		}
+		assertDirFiles(t, tempClone, map[string]string{"file": "branch-pull-7-head"}, nil)
+	})
+
+	t.Run("short name resolves branch not pull ref", func(t *testing.T) {
+		hash, err := env.repo.Hash(txtCtx, "pull/7/head", "")
+		if err != nil {
+			t.Fatalf("branch short name failed: %v", err)
+		}
+		if hash != branchSHA {
+			t.Errorf("short name resolved to %s, want branch %s (pull ref is %s)", hash, branchSHA, pullSHA)
+		}
+
+		hash, err = env.repo.Hash(txtCtx, "refs/heads/pull/7/head", "")
+		if err != nil {
+			t.Fatalf("full branch ref failed: %v", err)
+		}
+		if hash != branchSHA {
+			t.Errorf("full branch ref: want %s got %s", branchSHA, hash)
+		}
+	})
+
+	t.Run("pull refs are not resolvable by short name", func(t *testing.T) {
+		if hash, err := env.repo.Hash(txtCtx, "pull/8/head", ""); err == nil {
+			t.Errorf("short name unexpectedly resolved pull ref to %s", hash)
+		}
+		if hash, err := env.repo.Hash(txtCtx, "refs/pull/8/head", ""); err == nil {
+			t.Errorf("explicit pull ref unexpectedly resolved to %s", hash)
+		}
+	})
+
+	t.Run("ambiguous short name is rejected", func(t *testing.T) {
+		if hash, err := env.repo.Hash(txtCtx, "shared", ""); err == nil {
+			t.Errorf("ambiguous short name unexpectedly resolved to %s", hash)
+		}
+
+		hash, err := env.repo.Hash(txtCtx, "refs/tags/shared", "")
+		if err != nil {
+			t.Fatalf("explicit tag ref failed: %v", err)
+		}
+		if hash != pullSHA {
+			t.Errorf("explicit tag ref: want %s got %s", pullSHA, hash)
+		}
+	})
+
+	t.Run("option-like invalid and non-commit revisions are rejected", func(t *testing.T) {
+		treeSHA := env.exec("git", "rev-parse", branchSHA+"^{tree}")
+		for _, ref := range []string{
+			"--help", "-c", "not-a-branch", strings.Repeat("a", 40), treeSHA,
+			"main~1", testMainBranch + "~1", "refs/heads/" + testMainBranch + "~1",
+		} {
+			if hash, err := env.repo.Hash(txtCtx, ref, ""); err == nil {
+				t.Errorf("revision %q unexpectedly resolved to %s", ref, hash)
+			}
+		}
+
+		if _, err := env.repo.Clone(txtCtx, tempClone, "--help", nil, true); err == nil {
+			t.Errorf("expected clone to reject option-like revision")
+		}
+		if _, err := env.repo.ListCommitsWithChangedFiles(txtCtx, "HEAD", "--all"); err == nil {
+			t.Errorf("expected commit list to reject option-like revision")
+		}
+	})
+
+	t.Run("object exists only accepts full commit hashes", func(t *testing.T) {
+		if err := env.repo.ObjectExists(txtCtx, branchSHA); err != nil {
+			t.Fatalf("full sha rejected: %v", err)
+		}
+		treeSHA := env.exec("git", "rev-parse", branchSHA+"^{tree}")
+		for _, obj := range []string{
+			"", "-", "--help", "main", "refs/heads/main", "main~1", branchSHA[:7], treeSHA,
+		} {
+			if err := env.repo.ObjectExists(txtCtx, obj); err == nil {
+				t.Errorf("object %q unexpectedly accepted", obj)
+			}
 		}
 	})
 }
